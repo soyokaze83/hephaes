@@ -2,9 +2,9 @@
 //! `--dry-run` prints scope only, `--interactive` gates the build.
 
 use super::{
-    base_overrides, ensure_config, outcome_summary, repo_root, wiki_abs, with_spinner,
+    base_overrides, ensure_config, repo_root, run_metrics, verbosity, wiki_abs, with_spinner,
 };
-use crate::agent::{prompts, AgentTask};
+use crate::agent::{prompts, AgentTask, Reporter};
 use crate::cli::{GlobalArgs, InitArgs};
 use crate::config::{Op, Paths};
 use crate::repo::{diff, repomap, scanner};
@@ -85,8 +85,11 @@ pub async fn run(global: &GlobalArgs, args: InitArgs) -> Result<()> {
         max_iters: 80,
     };
 
-    let outcome = with_spinner("building wiki (this can take a while)", provider.run_agent(&task))
-        .await?;
+    let reporter = Reporter::new(verbosity(global), util::is_interactive());
+    let started = std::time::Instant::now();
+    let outcome = provider.run_agent(&task, &reporter).await?;
+    reporter.finish();
+    let elapsed = started.elapsed();
 
     // hephaes owns index.md + log.md deterministically.
     index::rebuild(&wiki)?;
@@ -107,13 +110,13 @@ pub async fn run(global: &GlobalArgs, args: InitArgs) -> Result<()> {
     }
 
     println!(
-        "\n{} {} page(s) under {}/  {}",
-        "done:".green().bold(),
+        "\n{} {} page(s) under {}/ · {}",
+        "done".green().bold(),
         pages,
         cfg.wiki_dir,
-        outcome_summary(&outcome).dimmed()
+        run_metrics(&outcome, elapsed).dimmed()
     );
-    if !outcome.final_text.trim().is_empty() {
+    if global.verbose && !outcome.final_text.trim().is_empty() {
         println!("\n{}", util::truncate_chars(outcome.final_text.trim(), 1200));
     }
     Ok(())

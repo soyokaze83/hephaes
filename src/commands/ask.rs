@@ -1,8 +1,8 @@
 //! `hephaes ask` — query the wiki (plan §8). Read-only; `--save` files the
 //! answer back as a new wiki page.
 
-use super::{base_overrides, ensure_config, repo_root, wiki_abs, with_spinner};
-use crate::agent::{prompts, AgentTask};
+use super::{base_overrides, ensure_config, repo_root, verbosity, wiki_abs};
+use crate::agent::{prompts, AgentTask, Reporter};
 use crate::cli::{AskArgs, GlobalArgs};
 use crate::config::{Op, Paths};
 use crate::wiki::frontmatter::Frontmatter;
@@ -56,7 +56,9 @@ pub async fn run(global: &GlobalArgs, args: AskArgs) -> Result<()> {
         max_iters: 40,
     };
 
-    let outcome = with_spinner("searching the wiki", provider.run_agent(&task)).await?;
+    let reporter = Reporter::new(verbosity(global), util::is_interactive());
+    let outcome = provider.run_agent(&task, &reporter).await?;
+    reporter.finish();
     let answer = outcome.final_text.trim().to_string();
 
     println!("\n{}\n", answer);

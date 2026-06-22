@@ -7,7 +7,7 @@ mod claude;
 mod codex;
 mod openai_compat;
 
-use crate::agent::{AgentOutcome, AgentTask};
+use crate::agent::{AgentOutcome, AgentTask, Reporter};
 use crate::config::{Config, Paths, ProviderId};
 use crate::secret;
 use anyhow::{Context, Result};
@@ -48,8 +48,9 @@ impl AuthStatus {
 pub trait Provider: Send + Sync {
     fn id(&self) -> ProviderId;
     fn kind(&self) -> ProviderKind;
-    /// Run an agentic task: read the repo, write the wiki. Returns a summary.
-    async fn run_agent(&self, task: &AgentTask) -> Result<AgentOutcome>;
+    /// Run an agentic task: read the repo, write the wiki. Streams progress to
+    /// `reporter` and returns a summary.
+    async fn run_agent(&self, task: &AgentTask, reporter: &Reporter) -> Result<AgentOutcome>;
     async fn auth_status(&self) -> AuthStatus;
     async fn list_models(&self) -> Result<Vec<String>>;
 }
@@ -102,20 +103,20 @@ pub(crate) fn http_client() -> reqwest::Client {
 
 // ---- native-agent (subprocess) helpers ----------------------------------
 
-/// Run a CLI with `stdin_data` piped to it, capturing output.
-pub(crate) async fn run_with_stdin(
+/// Run a CLI with `stdin_data` piped in, streaming stdout line-by-line through
+/// `on_line` (so callers can surface live progress) while collecting the full
+/// stdout, stderr, and exit status. kill_on_drop + a timeout prevent hangs.
+pub(crate) async fn run_streaming(
     program: &str,
     args: &[String],
     cwd: &std::path::Path,
     stdin_data: &str,
-) -> Result<std::process::Output> {
+    mut on_line: impl FnMut(&str),
+) -> Result<(String, String, std::process::ExitStatus)> {
     use std::process::Stdio;
     use std::time::Duration;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-    // Generous ceiling: native-agent builds can take many minutes, but a hung
-    // subprocess should not block forever. kill_on_drop ensures the child dies
-    // if the timeout fires (the future, owning the child, is dropped).
     const MAX_RUNTIME: Duration = Duration::from_secs(1800);
 
     let mut child = tokio::process::Command::new(program)
@@ -136,10 +137,39 @@ pub(crate) async fn run_with_stdin(
         stdin.shutdown().await.ok();
     }
 
-    match tokio::time::timeout(MAX_RUNTIME, child.wait_with_output()).await {
-        Ok(res) => res.context("waiting for subprocess"),
-        Err(_) => anyhow::bail!("`{program}` timed out after {} minutes", MAX_RUNTIME.as_secs() / 60),
-    }
+    // Drain stderr concurrently so a full stderr pipe can't deadlock the child.
+    let stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut s = String::new();
+        if let Some(e) = stderr {
+            let _ = BufReader::new(e).read_to_string(&mut s).await;
+        }
+        s
+    });
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut lines = BufReader::new(stdout).lines();
+    let mut full = String::new();
+
+    let read = async {
+        while let Some(line) = lines.next_line().await? {
+            on_line(&line);
+            full.push_str(&line);
+            full.push('\n');
+        }
+        let status = child.wait().await?;
+        Ok::<_, anyhow::Error>(status)
+    };
+
+    let status = match tokio::time::timeout(MAX_RUNTIME, read).await {
+        Ok(res) => res?,
+        Err(_) => {
+            anyhow::bail!("`{program}` timed out after {} minutes", MAX_RUNTIME.as_secs() / 60)
+        }
+    };
+
+    let stderr_str = stderr_task.await.unwrap_or_default();
+    Ok((full, stderr_str, status))
 }
 
 /// Best-effort check that an executable is on PATH.

@@ -2,9 +2,12 @@
 //! tool set, the raw-model tool-calling loop, and prompt builders.
 
 pub mod prompts;
+pub mod report;
 pub mod runner;
 pub mod sandbox;
 pub mod tools;
+
+pub use report::{Reporter, Verbosity};
 
 use std::path::PathBuf;
 

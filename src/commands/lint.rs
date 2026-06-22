@@ -2,8 +2,8 @@
 //! (broken [[links]], orphans, missing sources, drift) run offline; `--deep`
 //! adds an LLM pass for contradictions/stale claims.
 
-use super::{base_overrides, ensure_config, repo_root, with_spinner};
-use crate::agent::{prompts, AgentTask};
+use super::{base_overrides, ensure_config, repo_root, verbosity};
+use crate::agent::{prompts, AgentTask, Reporter};
 use crate::config::{Paths, DEFAULT_WIKI_DIR};
 use crate::repo::diff;
 use crate::wiki::index;
@@ -116,7 +116,9 @@ pub async fn run(global: &crate::cli::GlobalArgs, args: crate::cli::LintArgs) ->
             read_only: true,
             max_iters: 40,
         };
-        let outcome = with_spinner("deep lint", provider.run_agent(&task)).await?;
+        let reporter = Reporter::new(verbosity(global), util::is_interactive());
+        let outcome = provider.run_agent(&task, &reporter).await?;
+        reporter.finish();
         println!("\n{}\n{}", "deep findings:".bold(), outcome.final_text.trim());
     }
 

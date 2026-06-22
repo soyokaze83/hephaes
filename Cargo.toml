@@ -1,6 +1,6 @@
 [package]
 name = "hephaes"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.96"
 description = "Deeply reads a repository, builds and maintains a Karpathy-style LLM wiki, and answers questions against it."

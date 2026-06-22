@@ -5,7 +5,7 @@
 use super::{AuthStatus, Provider, ProviderKind};
 use crate::agent::runner::{self, ChatModel, Msg, ModelStep, ToolCall};
 use crate::agent::tools::{ToolCtx, ToolSchema};
-use crate::agent::{AgentOutcome, AgentTask};
+use crate::agent::{AgentOutcome, AgentTask, Reporter};
 use crate::config::ProviderId;
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
@@ -223,7 +223,7 @@ impl Provider for OpenAiCompat {
         ProviderKind::RawModel
     }
 
-    async fn run_agent(&self, task: &AgentTask) -> Result<AgentOutcome> {
+    async fn run_agent(&self, task: &AgentTask, reporter: &Reporter) -> Result<AgentOutcome> {
         self.model()?;
         let ctx = ToolCtx::new(
             &task.repo_root,
@@ -231,7 +231,7 @@ impl Provider for OpenAiCompat {
             task.repo_map.clone(),
             task.read_only,
         );
-        runner::run_loop(self, &task.system, task.prompt(), &ctx, task.max_iters).await
+        runner::run_loop(self, &task.system, task.prompt(), &ctx, task.max_iters, reporter).await
     }
 
     async fn auth_status(&self) -> AuthStatus {

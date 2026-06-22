@@ -7,6 +7,7 @@ pub mod lint;
 pub mod status;
 pub mod update;
 
+use crate::agent::Verbosity;
 use crate::cli::{Cli, Command, GlobalArgs};
 use crate::config::{Config, Overrides, Paths};
 use crate::onboarding;
@@ -100,8 +101,13 @@ where
     out
 }
 
-/// A short one-line summary of an agent outcome.
-pub fn outcome_summary(o: &crate::agent::AgentOutcome) -> String {
+/// Verbosity selected by the global -v/-q flags.
+pub fn verbosity(g: &GlobalArgs) -> Verbosity {
+    Verbosity::from_flags(g.quiet, g.verbose)
+}
+
+/// The trailing metrics for an agent run: steps, cost, elapsed.
+pub fn run_metrics(o: &crate::agent::AgentOutcome, elapsed: std::time::Duration) -> String {
     let mut parts = Vec::new();
     if o.tool_calls > 0 {
         parts.push(format!("{} steps", o.tool_calls));
@@ -109,5 +115,6 @@ pub fn outcome_summary(o: &crate::agent::AgentOutcome) -> String {
     if let Some(c) = o.cost_usd {
         parts.push(format!("${c:.4}"));
     }
-    parts.join(", ")
+    parts.push(format!("{:.0}s", elapsed.as_secs_f64()));
+    parts.join(" · ")
 }

@@ -1,10 +1,8 @@
 //! `hephaes update` — incremental reconciliation (plan §7). Change detection is
 //! by content hash against the manifest, so it works with or without git.
 
-use super::{
-    base_overrides, ensure_config, outcome_summary, repo_root, wiki_abs, with_spinner,
-};
-use crate::agent::{prompts, AgentTask};
+use super::{base_overrides, ensure_config, repo_root, run_metrics, verbosity, wiki_abs};
+use crate::agent::{prompts, AgentTask, Reporter};
 use crate::cli::{GlobalArgs, UpdateArgs};
 use crate::config::{Op, Paths};
 use crate::repo::{diff, repomap, scanner};
@@ -85,7 +83,11 @@ pub async fn run(global: &GlobalArgs, args: UpdateArgs) -> Result<()> {
         max_iters: 60,
     };
 
-    let outcome = with_spinner("updating wiki", provider.run_agent(&task)).await?;
+    let reporter = Reporter::new(verbosity(global), util::is_interactive());
+    let started = std::time::Instant::now();
+    let outcome = provider.run_agent(&task, &reporter).await?;
+    reporter.finish();
+    let elapsed = started.elapsed();
 
     index::rebuild(&wiki)?;
     let commit = diff::head_commit(&root);
@@ -109,11 +111,11 @@ pub async fn run(global: &GlobalArgs, args: UpdateArgs) -> Result<()> {
     }
 
     println!(
-        "\n{} wiki updated.  {}",
-        "done:".green().bold(),
-        outcome_summary(&outcome).dimmed()
+        "\n{} wiki updated · {}",
+        "done".green().bold(),
+        run_metrics(&outcome, elapsed).dimmed()
     );
-    if !outcome.final_text.trim().is_empty() {
+    if global.verbose && !outcome.final_text.trim().is_empty() {
         println!("\n{}", util::truncate_chars(outcome.final_text.trim(), 1000));
     }
     Ok(())

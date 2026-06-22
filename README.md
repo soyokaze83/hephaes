@@ -40,6 +40,11 @@ hephaes login [provider]   # run the provider selector / store a key
 print a summary. Use `init --dry-run` to preview scope, or `--interactive` to gate
 the build. `--commit` commits the wiki afterward.
 
+While building, hephaes streams live progress to stderr — page-write milestones
+plus a status line by default, every tool call with `-v`/`--verbose`, or only the
+final summary with `-q`/`--quiet`. (stdout stays clean, so `hephaes ask … > out.md`
+captures just the answer.)
+
 ## Providers
 
 Two families, one interface:

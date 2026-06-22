@@ -38,6 +38,14 @@ pub struct GlobalArgs {
     /// Max concurrent page builds (reserved; sequential in v1).
     #[arg(long, global = true)]
     pub concurrency: Option<usize>,
+
+    /// Show every tool call as the agent works.
+    #[arg(short = 'v', long, global = true)]
+    pub verbose: bool,
+
+    /// Suppress progress output; print only the final summary.
+    #[arg(short = 'q', long, global = true)]
+    pub quiet: bool,
 }
 
 #[derive(Subcommand, Debug)]
