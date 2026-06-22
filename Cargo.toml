@@ -1,0 +1,53 @@
+[package]
+name = "hephaes"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+description = "Deeply reads a repository, builds and maintains a Karpathy-style LLM wiki, and answers questions against it."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/soyokaze83/hephaes"
+homepage = "https://github.com/soyokaze83/hephaes"
+readme = "README.md"
+keywords = ["wiki", "llm", "documentation", "agent", "codebase"]
+categories = ["command-line-utilities", "development-tools"]
+default-run = "hephaes"
+
+[[bin]]
+name = "hephaes"
+path = "src/main.rs"
+
+[features]
+default = []
+# Enable the OS keychain secret backend (Windows Credential Manager / macOS
+# Keychain / Linux Secret Service). Off by default so a headless build needs no
+# system libraries; the gitignored file store is the fallback (see decision #7).
+keychain = ["dep:keyring"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+toml = "0.8"
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
+inquire = "0.7"
+indicatif = "0.17"
+owo-colors = "4"
+anyhow = "1"
+thiserror = "2"
+figment = { version = "0.10", features = ["toml", "env"] }
+directories = "5"
+dotenvy = "0.15"
+ignore = "0.4"
+globset = "0.4"
+blake3 = "1"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+async-trait = "0.1"
+keyring = { version = "3", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
