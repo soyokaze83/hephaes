@@ -1,6 +1,10 @@
 //! First-run selector (decision #7). Always asks — never detect-and-defaults.
 //! Validates the choice (lists models / checks the CLI) and stores any pasted
 //! key via the secret backend before persisting the non-secret selection.
+//!
+//! The UI is themed via a global inquire `RenderConfig` for a consistent look;
+//! provider rows carry at-a-glance availability hints (informational only — the
+//! user still chooses), and model lists are filterable.
 
 use crate::config::{
     self, Config, Overrides, PartialConfig, Paths, ProviderId, DEFAULT_OLLAMA_URL,
@@ -11,13 +15,18 @@ use crate::providers::{
 };
 use crate::secret;
 use anyhow::{anyhow, Result};
-use inquire::{Password, PasswordDisplayMode, Select, Text};
+use inquire::{Confirm, Password, PasswordDisplayMode, Select, Text};
 use owo_colors::OwoColorize;
 
-struct PChoice(ProviderId);
-impl std::fmt::Display for PChoice {
+/// A provider row in the selector: aligned id + kind + availability hint.
+struct ProviderChoice {
+    id: ProviderId,
+    label: String,
+}
+
+impl std::fmt::Display for ProviderChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:<11} {}", self.0.as_str(), self.0.describe())
+        f.write_str(&self.label)
     }
 }
 
@@ -27,52 +36,82 @@ pub async fn run_wizard(
     ov: &Overrides,
     preselect: Option<ProviderId>,
 ) -> Result<Config> {
-    println!("{}", "hephaes setup".bold());
+    apply_theme();
+
+    println!();
+    println!("  {}", "hephaes setup".bold());
     println!(
-        "Choose a model provider. Subscription backends (claude/codex) use the installed CLI's \
-         login; API backends need a key.\n"
+        "  {}",
+        "Pick a model backend. You can change it later with `hephaes login`.".dimmed()
     );
+    println!();
 
     let provider = match preselect {
         Some(p) => p,
         None => {
-            let opts: Vec<PChoice> = ProviderId::all().into_iter().map(PChoice).collect();
-            Select::new("Provider:", opts).prompt()?.0
+            let options: Vec<ProviderChoice> = ProviderId::all()
+                .into_iter()
+                .map(|id| ProviderChoice {
+                    id,
+                    label: provider_label(id, paths),
+                })
+                .collect();
+            Select::new("Provider", options)
+                .with_help_message("↑↓ move · type to filter · enter to select")
+                .with_page_size(6)
+                .prompt()?
+                .id
         }
     };
+
+    println!();
 
     // Per-provider auth step.
     let mut ollama_url: Option<String> = None;
     match provider {
         ProviderId::Claude | ProviderId::Codex => {
-            if !binary_on_path(provider.as_str()) {
+            if binary_on_path(provider.as_str()) {
                 println!(
-                    "{} `{}` is not on PATH. Install it and run `{} login` before using this backend.",
-                    "warning:".yellow(),
+                    "  {} using your {} login via the `{}` CLI",
+                    "•".cyan(),
+                    provider.as_str(),
+                    provider.as_str()
+                );
+            } else {
+                println!(
+                    "  {} `{}` is not on PATH — install it and run `{} login` first",
+                    "!".yellow(),
                     provider.as_str(),
                     provider.as_str()
                 );
             }
         }
         ProviderId::Ollama => {
-            let url = Text::new("Ollama server URL:")
+            let url = Text::new("Ollama server URL")
                 .with_default(DEFAULT_OLLAMA_URL)
+                .with_help_message("press enter to accept the default")
                 .prompt()?;
             ollama_url = Some(url);
         }
         ProviderId::Anthropic | ProviderId::Openai | ProviderId::Openrouter => {
-            if secret::get_key(paths, provider).is_none() {
-                let key = Password::new(&format!("Paste your {} API key:", provider.as_str()))
+            let reuse = secret::get_key(paths, provider).is_some()
+                && Confirm::new("A key is already stored. Use it?")
+                    .with_default(true)
+                    .prompt()
+                    .unwrap_or(true);
+            if !reuse {
+                let key = Password::new(&format!("{} API key", provider.as_str()))
                     .without_confirmation()
                     .with_display_mode(PasswordDisplayMode::Masked)
+                    .with_help_message("input hidden · paste, then press enter")
                     .prompt()?;
                 secret::set_key(paths, provider, key.trim())?;
-                println!("  key stored in {}.", secret::backend_name().dimmed());
-            } else {
-                println!("  using existing key for {}.", provider.as_str().dimmed());
+                println!("  {} key saved to {}", "•".cyan(), secret::backend_name().dimmed());
             }
         }
     }
+
+    println!();
 
     // Model selection (also validates the key / URL where possible).
     let model = select_model(provider, paths, ollama_url.as_deref()).await?;
@@ -87,14 +126,50 @@ pub async fn run_wizard(
     };
     config::save_partial(paths, &partial)?;
 
-    println!(
-        "\n{} provider={} model={}",
-        "configured:".green().bold(),
-        provider.as_str(),
-        model.as_deref().unwrap_or("(default)")
-    );
-
+    print_summary(provider, model.as_deref());
     config::resolve(paths, ov)?.ok_or_else(|| anyhow!("failed to load saved config"))
+}
+
+fn print_summary(provider: ProviderId, model: Option<&str>) {
+    println!();
+    println!("  {}  {}", "✓".green().bold(), "ready".green().bold());
+    println!("    {} {}", "provider".dimmed(), provider.as_str());
+    println!(
+        "    {}    {}",
+        "model".dimmed(),
+        model.unwrap_or("provider default")
+    );
+    println!();
+}
+
+/// `id   kind                    hint` — plain text so column widths are exact.
+fn provider_label(id: ProviderId, paths: &Paths) -> String {
+    let kind = match id {
+        ProviderId::Claude => "subscription · claude CLI",
+        ProviderId::Codex => "subscription · codex CLI",
+        ProviderId::Anthropic => "API key",
+        ProviderId::Openai => "API key",
+        ProviderId::Openrouter => "API key",
+        ProviderId::Ollama => "local server",
+    };
+    let hint = match id {
+        ProviderId::Claude | ProviderId::Codex => {
+            if binary_on_path(id.as_str()) {
+                "ready"
+            } else {
+                "CLI not found"
+            }
+        }
+        ProviderId::Ollama => "local",
+        _ => {
+            if secret::get_key(paths, id).is_some() {
+                "key set"
+            } else {
+                "needs key"
+            }
+        }
+    };
+    format!("{:<11} {:<26} {}", id.as_str(), kind, hint)
 }
 
 async fn select_model(
@@ -129,21 +204,22 @@ async fn select_model(
         }
     };
 
-    let ids = match p.list_models().await {
+    let mut ids = match p.list_models().await {
         Ok(v) => v,
         Err(e) => {
             println!(
-                "{} could not list models ({e:#}); enter one manually.",
-                "warning:".yellow()
+                "  {} couldn't list models ({}); enter one manually",
+                "!".yellow(),
+                crate::util::truncate_chars(&format!("{e:#}"), 80).dimmed()
             );
             Vec::new()
         }
     };
-
+    ids.sort();
     pick_model(ids, provider.is_native_agent())
 }
 
-const DEFAULT_LABEL: &str = "(use provider/CLI default)";
+const DEFAULT_LABEL: &str = "▸ provider/CLI default";
 
 fn pick_model(ids: Vec<String>, allow_default: bool) -> Result<Option<String>> {
     let mut opts: Vec<String> = Vec::new();
@@ -153,15 +229,34 @@ fn pick_model(ids: Vec<String>, allow_default: bool) -> Result<Option<String>> {
     opts.extend(ids);
 
     if opts.is_empty() {
-        let m = Text::new("Model id:").prompt()?;
+        let m = Text::new("Model id").prompt()?;
         let m = m.trim().to_string();
         return Ok(if m.is_empty() { None } else { Some(m) });
     }
 
-    let choice = Select::new("Model:", opts).prompt()?;
+    let choice = Select::new("Model", opts)
+        .with_help_message("type to filter · ↑↓ move · enter to select")
+        .with_page_size(12)
+        .prompt()?;
     if choice == DEFAULT_LABEL {
         Ok(None)
     } else {
         Ok(Some(choice))
     }
+}
+
+/// Theme all inquire prompts for a consistent, clean look.
+fn apply_theme() {
+    use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
+    let rc = RenderConfig::default()
+        .with_prompt_prefix(Styled::new("›").with_fg(Color::LightCyan))
+        .with_answered_prompt_prefix(Styled::new("✓").with_fg(Color::LightGreen))
+        .with_highlighted_option_prefix(Styled::new("❯").with_fg(Color::LightCyan))
+        .with_selected_option(Some(
+            StyleSheet::new()
+                .with_fg(Color::LightCyan)
+                .with_attr(Attributes::BOLD),
+        ))
+        .with_help_message(StyleSheet::new().with_fg(Color::DarkGrey));
+    inquire::set_global_render_config(rc);
 }

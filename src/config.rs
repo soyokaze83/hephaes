@@ -79,17 +79,6 @@ impl ProviderId {
             _ => None,
         }
     }
-
-    pub fn describe(self) -> &'static str {
-        match self {
-            ProviderId::Claude => "Claude (subscription via `claude` CLI)",
-            ProviderId::Codex => "Codex (ChatGPT subscription via `codex` CLI)",
-            ProviderId::Anthropic => "Anthropic API (key)",
-            ProviderId::Openai => "OpenAI API (key)",
-            ProviderId::Openrouter => "OpenRouter API (key)",
-            ProviderId::Ollama => "Ollama (local server)",
-        }
-    }
 }
 
 impl std::fmt::Display for ProviderId {
