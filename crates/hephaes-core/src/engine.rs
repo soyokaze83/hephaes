@@ -2,8 +2,12 @@
 //!
 //! `EngineCtx` resolves config for a repo; the functions here do the actual work
 //! (`ask`, plus the read-only accessors MCP/web need) and emit progress through a
-//! [`Progress`] sink. Front-ends render the results. Mutating builds
-//! (`init`/`update`) remain in the CLI for now (see plan §3.1).
+//! [`Progress`] sink. Front-ends render the results.
+//!
+//! Scope decision: the MCP/web interfaces are read-only by design, so the engine's
+//! shared surface is `ask` + read accessors (`list_pages`/`read_page`/`status`).
+//! The mutating builds (`init`/`update`/`lint`) are intentionally CLI-first in v1;
+//! lifting them here (to enable `--allow-write` on MCP/web) is a tracked follow-up.
 
 use crate::agent::{prompts, AgentTask};
 use crate::config::{self, Config, Op, Overrides, Paths};
@@ -75,12 +79,51 @@ pub struct AskOptions {
     pub save: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitationKind {
+    /// A wiki page (`[[wikilink]]`).
+    Page,
+    /// A source location (`path:line`).
+    Source,
+}
+
+#[derive(Debug, Clone)]
+pub struct Citation {
+    pub kind: CitationKind,
+    pub target: String,
+    pub line: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AskResult {
     pub answer: String,
+    /// Citations parsed (best-effort) from the answer — wiki pages + file:line.
+    pub citations: Vec<Citation>,
     pub saved_page: Option<String>,
     pub cost_usd: Option<f64>,
-    pub tool_calls: usize,
+}
+
+/// Best-effort citation extraction from an answer: `[[wikilinks]]` → page
+/// citations, `path.ext:line` → source citations.
+fn parse_citations(answer: &str) -> Vec<Citation> {
+    let mut out = Vec::new();
+    let wl = regex::Regex::new(r"\[\[([^\]|]+)").unwrap();
+    for c in wl.captures_iter(answer) {
+        out.push(Citation {
+            kind: CitationKind::Page,
+            target: c[1].trim().to_string(),
+            line: None,
+        });
+    }
+    let src = regex::Regex::new(r"\b([\w./-]+\.[A-Za-z]{1,8}):(\d+)").unwrap();
+    for c in src.captures_iter(answer) {
+        out.push(Citation {
+            kind: CitationKind::Source,
+            target: c[1].to_string(),
+            line: c[2].parse().ok(),
+        });
+    }
+    out
 }
 
 /// Answer a question against the wiki (read-only), optionally filing the answer
@@ -159,11 +202,12 @@ pub async fn ask_with(
         saved_page = Some(rel);
     }
 
+    let citations = parse_citations(&answer);
     Ok(AskResult {
         answer,
+        citations,
         saved_page,
         cost_usd: outcome.cost_usd,
-        tool_calls: outcome.tool_calls,
     })
 }
 
@@ -174,7 +218,15 @@ pub fn list_pages(ctx: &EngineCtx) -> Vec<index::PageInfo> {
 
 /// Read a wiki page by path relative to the wiki dir (sandbox-safe).
 pub fn read_page(ctx: &EngineCtx, rel: &str) -> Result<String> {
-    let path = crate::agent::sandbox::safe_join(&ctx.wiki_dir(), rel)?;
+    let wiki = ctx.wiki_dir();
+    let path = crate::agent::sandbox::safe_join(&wiki, rel)?;
+    // Defense in depth (mirrors the write sandbox): if the file resolves through
+    // a symlink out of the wiki dir, refuse it.
+    if let (Ok(base), Ok(real)) = (std::fs::canonicalize(&wiki), std::fs::canonicalize(&path)) {
+        if !real.starts_with(&base) {
+            bail!("path escapes the wiki directory: {rel}");
+        }
+    }
     std::fs::read_to_string(&path).with_context(|| format!("reading wiki page {rel}"))
 }
 
@@ -327,5 +379,38 @@ mod tests {
         assert!(read_overview(&ctx).unwrap().contains("The project."));
         assert!(read_page(&ctx, "../escape.md").is_err()); // sandbox blocks escape
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ask_with_save_false_keeps_no_page() {
+        let dir = fixture("nosave");
+        let ctx = EngineCtx::new(dir.clone(), test_cfg());
+        let provider = MockProvider::new("answer");
+        let res = ask_with(
+            &ctx,
+            &provider,
+            "q",
+            &AskOptions {
+                from_source: false,
+                save: false,
+            },
+            &NoopProgress,
+        )
+        .await
+        .unwrap();
+        assert!(res.saved_page.is_none());
+        assert!(!dir.join("wiki/answers").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn citations_parsed_from_answer() {
+        let cites = parse_citations("See [[Auth Module]] and src/auth.rs:42 for details.");
+        assert!(cites
+            .iter()
+            .any(|c| c.kind == CitationKind::Page && c.target == "Auth Module"));
+        assert!(cites.iter().any(|c| c.kind == CitationKind::Source
+            && c.target == "src/auth.rs"
+            && c.line == Some(42)));
     }
 }

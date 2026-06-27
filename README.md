@@ -34,6 +34,8 @@ hephaes status             # config, wiki, and drift overview
 hephaes config [show|set <k> <v>|path]
 hephaes providers          # list backends and auth status
 hephaes login [provider]   # run the provider selector / store a key
+hephaes mcp [path]         # MCP server over stdio (expose the wiki to MCP clients)
+hephaes serve [path]       # local web app for browsing + asking
 ```
 
 `init` and `update` are **fully autonomous** by default — they run end to end and
@@ -44,6 +46,28 @@ While building, hephaes streams live progress to stderr — page-write milestone
 plus a status line by default, every tool call with `-v`/`--verbose`, or only the
 final summary with `-q`/`--quiet`. (stdout stays clean, so `hephaes ask … > out.md`
 captures just the answer.)
+
+## Interfaces beyond the terminal
+
+The CLI, the MCP server, and the web app are thin front-ends over one shared
+engine (`hephaes-core`), so answers are consistent across all three. The terminal
+CLI is unchanged; `serve`/`mcp` are additive (default-on; build the bare CLI with
+`--no-default-features`).
+
+**MCP server** — `hephaes mcp [path]` speaks MCP (JSON-RPC) over stdio and exposes
+read-only tools: `ask`, `list_pages`, `read_page`, `overview`, `status`. The
+client's own model navigates via `list_pages`/`read_page` (or calls `ask`). Point an
+MCP client at it:
+
+```jsonc
+// e.g. Claude Desktop / Cursor MCP config
+{ "mcpServers": { "hephaes": { "command": "hephaes", "args": ["mcp", "/abs/path/to/repo"] } } }
+```
+
+**Local web app** — `hephaes serve [path]` runs a localhost web UI (default
+`127.0.0.1:7878`) to browse the wiki and ask questions. Answers stream live (SSE);
+markdown renders server-side; `[[wikilinks]]` are clickable. Binding a non-loopback
+host requires `--token`.
 
 ## Providers
 

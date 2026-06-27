@@ -11,11 +11,12 @@ use crate::cli::{GlobalArgs, ServeArgs};
 use crate::engine::{self, AskOptions, EngineCtx};
 use anyhow::{bail, Result};
 use axum::{
-    extract::{Path as AxPath, Query, State},
+    extract::{Path as AxPath, Query, Request, State},
     http::{header, StatusCode},
+    middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive},
-        Html, IntoResponse, Sse,
+        Html, IntoResponse, Response, Sse,
     },
     routing::get,
     Router,
@@ -32,6 +33,7 @@ struct Assets;
 
 struct AppState {
     ctx: EngineCtx,
+    token: Option<String>,
 }
 
 pub async fn run(global: &GlobalArgs, args: ServeArgs) -> Result<()> {
@@ -46,7 +48,10 @@ pub async fn run(global: &GlobalArgs, args: ServeArgs) -> Result<()> {
         );
     }
 
-    let state = Arc::new(AppState { ctx });
+    let state = Arc::new(AppState {
+        ctx,
+        token: args.token.clone(),
+    });
     let app = router(state);
     let addr = format!("{}:{}", args.host, args.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -57,14 +62,41 @@ pub async fn run(global: &GlobalArgs, args: ServeArgs) -> Result<()> {
 }
 
 fn router(state: Arc<AppState>) -> Router {
-    Router::new()
-        .route("/", get(index))
-        .route("/assets/:file", get(asset))
+    // Data/model endpoints are token-guarded (when a token is set); the static
+    // shell + assets stay public so the page can load and then include the token.
+    let api = Router::new()
         .route("/api/pages", get(api_pages))
         .route("/api/page", get(api_page))
         .route("/api/status", get(api_status))
         .route("/api/ask", get(api_ask))
+        .layer(middleware::from_fn_with_state(state.clone(), auth));
+    Router::new()
+        .route("/", get(index))
+        .route("/assets/:file", get(asset))
+        .merge(api)
         .with_state(state)
+}
+
+/// When a token is configured, require `?token=…` matching it on API requests.
+async fn auth(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    if let Some(tok) = &st.token {
+        let ok = req
+            .uri()
+            .query()
+            .map(|q| query_has_token(q, tok))
+            .unwrap_or(false);
+        if !ok {
+            return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+        }
+    }
+    next.run(req).await
+}
+
+fn query_has_token(query: &str, expected: &str) -> bool {
+    query.split('&').any(|kv| {
+        let mut it = kv.splitn(2, '=');
+        it.next() == Some("token") && it.next() == Some(expected)
+    })
 }
 
 fn is_loopback(host: &str) -> bool {
@@ -155,7 +187,7 @@ async fn api_page(
 ) -> impl IntoResponse {
     let path = params.get("path").map(String::as_str).unwrap_or("");
     match engine::read_page(&st.ctx, path) {
-        Ok(md) => Html(render_md(&md)).into_response(),
+        Ok(md) => Html(render_wiki_html(&st.ctx, &md)).into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Html(format!(
@@ -179,21 +211,31 @@ async fn api_ask(
     Query(params): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
     let q = params.get("q").cloned().unwrap_or_default();
-    let from_source = params
-        .get("from_source")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
+    let flag = |k: &str| {
+        params
+            .get(k)
+            .map(|v| v == "1" || v == "true")
+            .unwrap_or(false)
+    };
+    let from_source = flag("from_source");
+    let save = flag("save");
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
     let prog = SseProgress { tx: tx.clone() };
 
     tokio::spawn(async move {
-        let opts = AskOptions {
-            from_source,
-            save: false,
-        };
+        let opts = AskOptions { from_source, save };
         let answer_html = match engine::ask(&st.ctx, &q, &opts, &prog).await {
-            Ok(r) => render_md(&r.answer),
+            Ok(r) => {
+                if let Some(rel) = &r.saved_page {
+                    let _ = tx.send(
+                        Event::default()
+                            .event("progress")
+                            .data(format!("✓ saved to {rel}")),
+                    );
+                }
+                render_wiki_html(&st.ctx, &r.answer)
+            }
             Err(e) => format!(
                 "<p class=\"err\">error: {}</p>",
                 html_escape(&format!("{e:#}"))
@@ -227,11 +269,62 @@ impl Progress for SseProgress {
 }
 
 fn render_md(md: &str) -> String {
-    use pulldown_cmark::{html, Options, Parser};
-    let parser = Parser::new_ext(md, Options::all());
+    use pulldown_cmark::{html, Event, Options, Parser};
+    // Enable common extensions but NOT ENABLE_WIKILINKS — hephaes resolves
+    // `[[wikilinks]]` itself (see resolve_wikilinks), so they must reach us as
+    // literal text. Also neutralize raw HTML (an LLM answer or wiki page could
+    // contain `<img onerror=…>`) by treating raw-HTML events as text so
+    // push_html escapes them — prevents XSS in the innerHTML-rendered UI.
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_FOOTNOTES);
+    let parser = Parser::new_ext(md, opts).map(|ev| match ev {
+        Event::Html(h) | Event::InlineHtml(h) => Event::Text(h),
+        other => other,
+    });
     let mut out = String::new();
     html::push_html(&mut out, parser);
     out
+}
+
+/// Render markdown to HTML, then turn `[[wikilinks]]` into in-app page links.
+fn render_wiki_html(ctx: &EngineCtx, md: &str) -> String {
+    resolve_wikilinks(ctx, &render_md(md))
+}
+
+/// Replace `[[Target]]` / `[[Target|Alias]]` with links to resolved pages;
+/// unresolved links are left as escaped text.
+fn resolve_wikilinks(ctx: &EngineCtx, html: &str) -> String {
+    let pages = engine::list_pages(ctx);
+    let mut map: HashMap<String, String> = HashMap::new();
+    for p in &pages {
+        let stem = p.rel.trim_end_matches(".md");
+        let base = stem.rsplit('/').next().unwrap_or(stem);
+        for key in [p.rel.as_str(), stem, base, p.title.as_str()] {
+            map.entry(key.to_lowercase())
+                .or_insert_with(|| p.rel.clone());
+        }
+    }
+    let re = regex::Regex::new(r"\[\[([^\]]+)\]\]").unwrap();
+    re.replace_all(html, |c: &regex::Captures| {
+        let inner = &c[1];
+        let (target, label) = match inner.split_once('|') {
+            Some((t, a)) => (t.trim(), a.trim()),
+            None => (inner.trim(), inner.trim()),
+        };
+        let key = target.to_lowercase();
+        match map.get(&key).or_else(|| map.get(&format!("{key}.md"))) {
+            Some(rel) => format!(
+                "<a href=\"#\" data-path=\"{}\">{}</a>",
+                html_escape(rel),
+                html_escape(label)
+            ),
+            None => html_escape(&format!("[[{inner}]]")),
+        }
+    })
+    .into_owned()
 }
 
 fn html_escape(s: &str) -> String {
@@ -264,7 +357,7 @@ mod tests {
         }
     }
 
-    fn app_fixture(name: &str) -> (PathBuf, Router) {
+    fn app_with(name: &str, token: Option<String>) -> (PathBuf, Router) {
         let dir = std::env::temp_dir().join(format!("hephaes-web-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("wiki")).unwrap();
@@ -275,7 +368,11 @@ mod tests {
         )
         .unwrap();
         let ctx = EngineCtx::new(dir.clone(), cfg());
-        (dir, router(Arc::new(AppState { ctx })))
+        (dir, router(Arc::new(AppState { ctx, token })))
+    }
+
+    fn app_fixture(name: &str) -> (PathBuf, Router) {
+        app_with(name, None)
     }
 
     async fn get(app: Router, uri: &str) -> (StatusCode, String) {
@@ -332,5 +429,62 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("repository:"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn wikilinks_render_as_links() {
+        let (dir, app) = app_fixture("wikilink");
+        std::fs::write(dir.join("wiki/note.md"), "# Note\nSee [[Overview]].\n").unwrap();
+        let (status, body) = get(app, "/api/page?path=note.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("data-path=\"overview.md\""), "got: {body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn token_required_for_api_but_not_static() {
+        let (dir, app) = app_with("token", Some("secret".to_string()));
+        // API without token → 401
+        let (s1, _) = get(app.clone(), "/api/status").await;
+        assert_eq!(s1, StatusCode::UNAUTHORIZED);
+        // API with correct token → 200
+        let (s2, _) = get(app.clone(), "/api/status?token=secret").await;
+        assert_eq!(s2, StatusCode::OK);
+        // static shell stays public
+        let (s3, _) = get(app, "/").await;
+        assert_eq!(s3, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ask_streams_answer_and_done() {
+        // No wiki → engine::ask errors before any network; we only assert the
+        // SSE framing (answer + done events) is emitted.
+        let dir = std::env::temp_dir().join(format!("hephaes-web-sse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = EngineCtx::new(dir.clone(), cfg());
+        let app = router(Arc::new(AppState { ctx, token: None }));
+        let (status, body) = get(app, "/api/ask?q=test").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("event: answer"), "got: {body}");
+        assert!(body.contains("event: done"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn asset_is_served() {
+        let (dir, app) = app_fixture("asset");
+        let (status, body) = get(app, "/assets/app.js").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("EventSource"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn raw_html_in_markdown_is_escaped() {
+        let out = render_md("Hi <img src=x onerror=alert(1)> there");
+        assert!(!out.contains("<img"), "raw HTML must not pass through: {out}");
+        assert!(out.contains("&lt;img"));
     }
 }

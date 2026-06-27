@@ -362,3 +362,30 @@ Built to keep evolving — invariants to hold and upgrades to add as the project
   an adversarial review pass before moving on.
 - **Keep the CLI sacred:** if a change would alter CLI behavior, stop — that's a
   regression, not a feature.
+
+---
+
+## 14. As-built notes (v0.3.0)
+
+What shipped vs. the plan, and the intentional deviations (all functional goals met;
+CLI byte-identical, snapshot-gated by an automated test):
+
+- **MCP SDK → hand-rolled JSON-RPC** instead of `rmcp`. The published `rmcp` API
+  could not be verified in the headless build (the only fetchable example targeted a
+  different major); per the plan's sanctioned fallback we implemented the small MCP
+  wire protocol directly. Tools call the same engine, so migrating to `rmcp` later is
+  contained. (Documented in `commands/mcp.rs`.)
+- **Web client → minimal vanilla JS** (not htmx) with **server-side `pulldown-cmark`**
+  rendering (the decision-#2 server-side choice holds). This avoids vendoring/downloading
+  client libs and keeps the binary lean/no-build. htmx + highlight.js + mermaid remain a
+  documented enhancement. (Documented in `commands/serve.rs`.)
+- **Engine surface is read-only** (`ask` + `list_pages`/`read_page`/`status`). MCP/web
+  are read-only by design, so `init`/`update`/`lint` stay CLI-first; lifting them into
+  the engine (to enable `--allow-write`) is a tracked follow-up.
+- **Deferred follow-ups** (all in §12): conversation sessions, MCP resources,
+  `--allow-write` mutating tools, full client libs, semantic search.
+
+Security hardening from the adversarial review: raw HTML in rendered markdown is
+neutralized (no XSS in the web UI), the `--token` is enforced on API requests (not just
+at bind), and `read_page` has a symlink-containment check matching the write sandbox.
+

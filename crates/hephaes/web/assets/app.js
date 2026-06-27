@@ -1,9 +1,14 @@
 "use strict";
 const $ = (sel) => document.querySelector(sel);
+// When the server requires a token, it arrives as ?token=… on this page URL;
+// forward it on every API request.
+const TOKEN = new URLSearchParams(location.search).get("token");
+const u = (url) =>
+  TOKEN ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : url;
 
 async function loadPages() {
   try {
-    const r = await fetch("/api/pages");
+    const r = await fetch(u("/api/pages"));
     $("#pages").innerHTML = await r.text();
     $("#pages").classList.remove("dim");
   } catch (e) {
@@ -13,7 +18,7 @@ async function loadPages() {
 
 async function loadStatus() {
   try {
-    const r = await fetch("/api/status");
+    const r = await fetch(u("/api/status"));
     const txt = await r.text();
     $("#status-line").textContent = (txt.split("\n").find((l) => l.includes("wiki:")) || "").trim();
   } catch (e) {
@@ -26,7 +31,7 @@ document.addEventListener("click", async (e) => {
   const link = e.target.closest("[data-path]");
   if (!link) return;
   e.preventDefault();
-  const r = await fetch("/api/page?path=" + encodeURIComponent(link.dataset.path));
+  const r = await fetch(u("/api/page?path=" + encodeURIComponent(link.dataset.path)));
   $("#page").innerHTML = await r.text();
   window.scrollTo(0, 0);
 });
@@ -46,7 +51,9 @@ $("#ask-form").addEventListener("submit", (e) => {
   if (!q) return;
   $("#progress").textContent = "";
   $("#answer").innerHTML = "";
-  const es = new EventSource("/api/ask?q=" + encodeURIComponent(q));
+  let url = "/api/ask?q=" + encodeURIComponent(q);
+  if ($("#save").checked) url += "&save=1";
+  const es = new EventSource(u(url));
   es.addEventListener("progress", (ev) => {
     $("#progress").textContent += ev.data + "\n";
   });

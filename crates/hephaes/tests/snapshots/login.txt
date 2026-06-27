@@ -1,0 +1,16 @@
+Configure a provider / store its API key (re-runs the selector)
+
+Usage: hephaes login [OPTIONS] [PROVIDER]
+
+Arguments:
+  [PROVIDER]  Provider to configure (omit to pick interactively) [possible values: claude, codex,
+              anthropic, openai, openrouter, ollama]
+
+Options:
+      --model <MODEL>              Model id (provider-specific). Omit to use the provider/CLI
+                                   default
+      --wiki-dir <WIKI_DIR>        Wiki output directory (default: ./wiki)
+      --concurrency <CONCURRENCY>  Max concurrent page builds (reserved; sequential in v1)
+  -v, --verbose                    Show every tool call as the agent works
+  -q, --quiet                      Suppress progress output; print only the final summary
+  -h, --help                       Print help

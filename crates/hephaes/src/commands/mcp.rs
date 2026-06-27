@@ -286,4 +286,24 @@ mod tests {
         assert_eq!(resp["error"]["code"], -32601);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn unknown_tool_is_jsonrpc_error() {
+        let (dir, ctx) = fixture("unktool");
+        let req = json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}});
+        let resp = dispatch(&ctx, &req, false).await.unwrap();
+        assert_eq!(resp["error"]["code"], -32602);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ask_tool_with_no_question_is_tool_error() {
+        // No question → engine errors (no key / empty question) before any
+        // network; the tool surfaces it as isError, not a transport error.
+        let (dir, ctx) = fixture("askerr");
+        let req = json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask","arguments":{}}});
+        let resp = dispatch(&ctx, &req, false).await.unwrap();
+        assert_eq!(resp["result"]["isError"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
