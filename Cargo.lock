@@ -560,6 +560,7 @@ dependencies = [
  "inquire",
  "owo-colors",
  "regex",
+ "serde_json",
  "tokio",
 ]
 

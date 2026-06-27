@@ -66,6 +66,19 @@ pub enum Command {
     Providers,
     /// Configure a provider / store its API key (re-runs the selector).
     Login(LoginArgs),
+    /// Run an MCP server over stdio (expose the wiki to MCP clients).
+    #[cfg(feature = "mcp")]
+    Mcp(McpArgs),
+}
+
+#[derive(Args, Debug)]
+#[cfg(feature = "mcp")]
+pub struct McpArgs {
+    /// Repository path (default: current directory).
+    pub path: Option<PathBuf>,
+    /// Allow mutating tools (e.g. update). Off by default (read-only).
+    #[arg(long)]
+    pub allow_write: bool,
 }
 
 #[derive(Args, Debug)]

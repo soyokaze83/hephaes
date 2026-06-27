@@ -14,17 +14,24 @@ name = "hephaes"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["mcp"]
 # Pass-through to the core OS-keychain backend.
 keychain = ["hephaes-core/keychain"]
+# MCP server (`hephaes mcp`): stdio JSON-RPC.
+mcp = []
 
 [dependencies]
 hephaes-core = { path = "../hephaes-core", version = "0.2.1" }
 anyhow = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 inquire = "0.7"
 indicatif = "0.17"
 owo-colors = "4"
 dotenvy = "0.15"
 regex = "1"
+serde_json = "1"
+
+[dev-dependencies]
+hephaes-core = { path = "../hephaes-core", features = ["testing"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

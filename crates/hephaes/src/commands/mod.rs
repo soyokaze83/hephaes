@@ -4,6 +4,8 @@ pub mod ask;
 pub mod config;
 pub mod init;
 pub mod lint;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod status;
 pub mod update;
 
@@ -28,6 +30,8 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Config(a) => config::run(a).await,
         Command::Providers => config::providers().await,
         Command::Login(a) => config::login(&cli.global, a).await,
+        #[cfg(feature = "mcp")]
+        Command::Mcp(a) => mcp::run(&cli.global, a).await,
     }
 }
 
