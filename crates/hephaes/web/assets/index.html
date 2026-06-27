@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>hephaes wiki</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <header>
+    <span class="brand">hephaes</span>
+    <span id="status-line" class="dim"></span>
+  </header>
+  <div id="layout">
+    <aside id="sidebar">
+      <input id="filter" type="search" placeholder="filter pages…" autocomplete="off" />
+      <nav id="pages" class="dim">loading…</nav>
+    </aside>
+    <main>
+      <section id="ask-panel">
+        <form id="ask-form">
+          <input id="q" type="text" placeholder="Ask a question about this repository…" autocomplete="off" />
+          <button type="submit">Ask</button>
+        </form>
+        <pre id="progress" class="dim"></pre>
+        <article id="answer"></article>
+      </section>
+      <article id="page"></article>
+    </main>
+  </div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

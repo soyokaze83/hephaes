@@ -14,16 +14,18 @@ name = "hephaes"
 path = "src/main.rs"
 
 [features]
-default = ["mcp"]
+default = ["mcp", "web"]
 # Pass-through to the core OS-keychain backend.
 keychain = ["hephaes-core/keychain"]
 # MCP server (`hephaes mcp`): stdio JSON-RPC.
 mcp = []
+# Local web app (`hephaes serve`): axum + server-side markdown + SSE.
+web = ["dep:axum", "dep:rust-embed", "dep:pulldown-cmark", "dep:tokio-stream"]
 
 [dependencies]
 hephaes-core = { path = "../hephaes-core", version = "0.2.1" }
 anyhow = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "sync"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 inquire = "0.7"
 indicatif = "0.17"
@@ -31,7 +33,12 @@ owo-colors = "4"
 dotenvy = "0.15"
 regex = "1"
 serde_json = "1"
+axum = { version = "0.7", optional = true }
+rust-embed = { version = "8", optional = true }
+pulldown-cmark = { version = "0.12", optional = true }
+tokio-stream = { version = "0.1", optional = true }
 
 [dev-dependencies]
 hephaes-core = { path = "../hephaes-core", features = ["testing"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tower = { version = "0.5", features = ["util"] }

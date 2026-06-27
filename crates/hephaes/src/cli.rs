@@ -69,6 +69,25 @@ pub enum Command {
     /// Run an MCP server over stdio (expose the wiki to MCP clients).
     #[cfg(feature = "mcp")]
     Mcp(McpArgs),
+    /// Serve a local web app for browsing the wiki and asking questions.
+    #[cfg(feature = "web")]
+    Serve(ServeArgs),
+}
+
+#[derive(Args, Debug)]
+#[cfg(feature = "web")]
+pub struct ServeArgs {
+    /// Repository path (default: current directory).
+    pub path: Option<PathBuf>,
+    /// Bind host (non-loopback requires --token).
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+    /// Bind port.
+    #[arg(long, default_value_t = 7878)]
+    pub port: u16,
+    /// Access token required for non-loopback binds.
+    #[arg(long)]
+    pub token: Option<String>,
 }
 
 #[derive(Args, Debug)]
