@@ -1,7 +1,9 @@
 //! `hephaes update` — incremental reconciliation (plan §7). Change detection is
 //! by content hash against the manifest, so it works with or without git.
 
-use super::{base_overrides, ensure_config, repo_root, run_metrics, verbosity, wiki_abs};
+use super::{
+    base_overrides, ensure_config, print_markdown, repo_root, run_metrics, verbosity, wiki_abs,
+};
 use crate::agent::{prompts, AgentTask};
 use crate::cli::{GlobalArgs, UpdateArgs};
 use crate::config::{Op, Paths};
@@ -120,10 +122,8 @@ pub async fn run(global: &GlobalArgs, args: UpdateArgs) -> Result<()> {
         run_metrics(&outcome, elapsed).dimmed()
     );
     if global.verbose && !outcome.final_text.trim().is_empty() {
-        println!(
-            "\n{}",
-            util::truncate_chars(outcome.final_text.trim(), 1000)
-        );
+        println!();
+        print_markdown(&util::truncate_chars(outcome.final_text.trim(), 1000));
     }
     Ok(())
 }

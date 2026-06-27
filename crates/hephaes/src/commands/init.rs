@@ -2,7 +2,8 @@
 //! `--dry-run` prints scope only, `--interactive` gates the build.
 
 use super::{
-    base_overrides, ensure_config, repo_root, run_metrics, verbosity, wiki_abs, with_spinner,
+    base_overrides, ensure_config, print_markdown, repo_root, run_metrics, verbosity, wiki_abs,
+    with_spinner,
 };
 use crate::agent::{prompts, AgentTask};
 use crate::cli::{GlobalArgs, InitArgs};
@@ -121,10 +122,8 @@ pub async fn run(global: &GlobalArgs, args: InitArgs) -> Result<()> {
         run_metrics(&outcome, elapsed).dimmed()
     );
     if global.verbose && !outcome.final_text.trim().is_empty() {
-        println!(
-            "\n{}",
-            util::truncate_chars(outcome.final_text.trim(), 1200)
-        );
+        println!();
+        print_markdown(&util::truncate_chars(outcome.final_text.trim(), 1200));
     }
     Ok(())
 }

@@ -30,6 +30,7 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 inquire = "0.7"
 indicatif = "0.17"
 owo-colors = "4"
+termimad = "0.34"
 dotenvy = "0.15"
 regex = "1"
 serde_json = "1"

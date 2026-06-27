@@ -114,6 +114,25 @@ pub fn verbosity(g: &GlobalArgs) -> Verbosity {
     Verbosity::from_flags(g.quiet, g.verbose)
 }
 
+/// Print LLM markdown to stdout: styled via termimad on a TTY, raw markdown when
+/// piped/redirected or when NO_COLOR is set. Keeps `… > out.md` and pipes clean.
+pub fn print_markdown(md: &str) {
+    let md = md.trim();
+    if md.is_empty() {
+        return;
+    }
+    if render_styled() {
+        termimad::MadSkin::default().print_text(md);
+    } else {
+        println!("{md}");
+    }
+}
+
+fn render_styled() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
 /// The trailing metrics for an agent run: steps, cost, elapsed.
 pub fn run_metrics(o: &crate::agent::AgentOutcome, elapsed: std::time::Duration) -> String {
     let mut parts = Vec::new();

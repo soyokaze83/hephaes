@@ -2,7 +2,7 @@
 //! the engine does the work, this renders the answer. Read-only; `--save` files
 //! the answer back as a new wiki page.
 
-use super::{base_overrides, ensure_config, repo_root, verbosity};
+use super::{base_overrides, ensure_config, print_markdown, repo_root, verbosity};
 use crate::cli::{AskArgs, GlobalArgs};
 use crate::config::Paths;
 use crate::engine::{self, AskOptions, EngineCtx};
@@ -30,7 +30,8 @@ pub async fn run(global: &GlobalArgs, args: AskArgs) -> Result<()> {
     progress.finish();
     let result = result?;
 
-    println!("\n{}\n", result.answer);
+    println!();
+    print_markdown(&result.answer);
     if let Some(rel) = result.saved_page {
         println!("{} saved to {}", "✓".green(), rel.dimmed());
     }

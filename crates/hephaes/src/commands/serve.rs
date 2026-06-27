@@ -484,7 +484,10 @@ mod tests {
     #[test]
     fn raw_html_in_markdown_is_escaped() {
         let out = render_md("Hi <img src=x onerror=alert(1)> there");
-        assert!(!out.contains("<img"), "raw HTML must not pass through: {out}");
+        assert!(
+            !out.contains("<img"),
+            "raw HTML must not pass through: {out}"
+        );
         assert!(out.contains("&lt;img"));
     }
 }

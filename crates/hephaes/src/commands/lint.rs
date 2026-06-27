@@ -124,11 +124,8 @@ pub async fn run(global: &crate::cli::GlobalArgs, args: crate::cli::LintArgs) ->
         let reporter = TerminalProgress::new(verbosity(global), util::is_interactive());
         let outcome = provider.run_agent(&task, &reporter).await?;
         reporter.finish();
-        println!(
-            "\n{}\n{}",
-            "deep findings:".bold(),
-            outcome.final_text.trim()
-        );
+        println!("\n{}", "deep findings:".bold());
+        super::print_markdown(outcome.final_text.trim());
     }
 
     if broken.is_empty() {
