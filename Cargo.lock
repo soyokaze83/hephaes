@@ -553,19 +553,30 @@ name = "hephaes"
 version = "0.2.1"
 dependencies = [
  "anyhow",
+ "clap",
+ "dotenvy",
+ "hephaes-core",
+ "indicatif",
+ "inquire",
+ "owo-colors",
+ "regex",
+ "tokio",
+]
+
+[[package]]
+name = "hephaes-core"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
  "async-trait",
  "blake3",
  "chrono",
  "clap",
  "directories",
- "dotenvy",
  "figment",
  "globset",
  "ignore",
- "indicatif",
- "inquire",
  "keyring",
- "owo-colors",
  "regex",
  "reqwest",
  "serde",
