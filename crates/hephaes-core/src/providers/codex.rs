@@ -99,11 +99,11 @@ impl Provider for CodexProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<String>> {
-        Ok(vec![
-            "gpt-5".to_string(),
-            "gpt-5-codex".to_string(),
-            "o4-mini".to_string(),
-        ])
+        // Codex exposes no public list-models endpoint for subscription auth,
+        // so this is a fallback only. The recommended path is the CLI default
+        // (first selector option); the selector's manual entry covers any
+        // newer id, so this list going stale never blocks a choice.
+        Ok(vec!["gpt-5".to_string(), "gpt-5-codex".to_string()])
     }
 }
 

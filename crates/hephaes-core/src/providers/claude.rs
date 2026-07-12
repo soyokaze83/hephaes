@@ -162,12 +162,37 @@ impl Provider for ClaudeProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<String>> {
-        Ok(vec![
-            "claude-opus-4-8".to_string(),
-            "claude-sonnet-4-6".to_string(),
-            "claude-haiku-4-5".to_string(),
-        ])
+        // Prefer a live list (the `claude` CLI has no list-models command, but
+        // the Anthropic /models endpoint works whenever a key is present, e.g.
+        // via .env). Otherwise fall back to a curated current-generation set —
+        // and the selector always offers manual entry, so a stale fallback
+        // never blocks choosing a newer model.
+        if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
+            let key = key.trim().to_string();
+            if !key.is_empty() {
+                if let Ok(ids) = super::anthropic::fetch_models(&super::http_client(), &key).await {
+                    if !ids.is_empty() {
+                        return Ok(ids);
+                    }
+                }
+            }
+        }
+        Ok(fallback_models())
     }
+}
+
+/// Curated fallback for subscription users (no API key to list live). Kept to
+/// current-generation ids; manual entry in the selector covers anything newer.
+pub(crate) fn fallback_models() -> Vec<String> {
+    [
+        "claude-fable-5",
+        "claude-opus-4-8",
+        "claude-sonnet-5",
+        "claude-haiku-4-5",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// Path relative to the repo root (falls back to the raw string).
@@ -205,4 +230,18 @@ fn target(input: &Value, repo_root: &Path) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fallback_models;
+
+    #[test]
+    fn fallback_list_is_current_generation() {
+        let models = fallback_models();
+        assert!(!models.is_empty());
+        // Guard against the fallback silently going stale: it must carry the
+        // newest tier (update this alongside model releases).
+        assert!(models.iter().any(|m| m == "claude-fable-5"));
+    }
 }

@@ -85,6 +85,13 @@ Two families, one interface:
 On first use, hephaes runs an explicit selector (it never auto-picks). Pick a
 provider, paste a key (masked) or enter the Ollama URL, choose a model.
 
+Model lists are fetched **live** wherever the provider exposes them (Anthropic,
+OpenAI, OpenRouter, Ollama — and `claude` too when an `ANTHROPIC_API_KEY` is
+present), so new releases show up without a hephaes update. Where no listing
+endpoint exists (subscription-only auth), a curated current-generation fallback
+is shown — and the selector always offers **manual model-id entry**, so you can
+pick any model the day it ships.
+
 ## Configuration & secrets
 
 Precedence (first wins):
@@ -102,9 +109,9 @@ Per-operation models are supported:
 
 ```toml
 [models]
-init   = "claude-opus-4-8"
-update = "claude-haiku-4-5"
-ask    = "claude-sonnet-4-6"
+init   = "claude-fable-5"    # strongest model for the deep cold-start read
+update = "claude-haiku-4-5"  # cheap/fast for incremental reconciliation
+ask    = "claude-sonnet-5"   # balanced for Q&A
 ```
 
 ## How it works

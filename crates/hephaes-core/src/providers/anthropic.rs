@@ -13,7 +13,10 @@ use serde_json::{json, Value};
 
 const API: &str = "https://api.anthropic.com/v1";
 const VERSION: &str = "2023-06-01";
-const MAX_TOKENS: u32 = 4096;
+// Output budget per step. Wiki pages are written whole in one tool call, so a
+// small cap risks mid-page truncation; all current-generation Claude models
+// support ≥8k output tokens.
+const MAX_TOKENS: u32 = 8192;
 
 pub struct AnthropicProvider {
     client: reqwest::Client,
@@ -107,10 +110,17 @@ impl ChatModel for AnthropicProvider {
         messages: &[Msg],
         tools: &[ToolSchema],
     ) -> Result<ModelStep> {
+        // The agent loop re-sends the full (tools + system + history) prefix on
+        // every step; a cache_control breakpoint on the system block lets the
+        // API cache that static prefix, cutting cost/latency across steps.
         let body = json!({
             "model": self.model()?,
             "max_tokens": MAX_TOKENS,
-            "system": system,
+            "system": [{
+                "type": "text",
+                "text": system,
+                "cache_control": {"type": "ephemeral"}
+            }],
             "messages": to_messages(messages),
             "tools": to_tools(tools),
         });
@@ -216,32 +226,38 @@ impl Provider for AnthropicProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<String>> {
-        let resp = self
-            .client
-            .get(format!("{API}/models"))
-            .header("x-api-key", self.key()?)
-            .header("anthropic-version", VERSION)
-            .send()
-            .await
-            .context("listing Anthropic models")?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            bail!(
-                "Anthropic API error {status}: {}",
-                crate::util::truncate_chars(&text, 300)
-            );
-        }
-        let v: Value = serde_json::from_str(&text)?;
-        let ids = v
-            .get("data")
-            .and_then(|d| d.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(ids)
+        fetch_models(&self.client, self.key()?).await
     }
+}
+
+/// Live model listing from the Anthropic `/models` endpoint. Shared with the
+/// `claude` native-agent provider so its selector stays current whenever an
+/// API key is available instead of relying on a hardcoded list.
+pub(crate) async fn fetch_models(client: &reqwest::Client, key: &str) -> Result<Vec<String>> {
+    let resp = client
+        .get(format!("{API}/models"))
+        .header("x-api-key", key)
+        .header("anthropic-version", VERSION)
+        .send()
+        .await
+        .context("listing Anthropic models")?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!(
+            "Anthropic API error {status}: {}",
+            crate::util::truncate_chars(&text, 300)
+        );
+    }
+    let v: Value = serde_json::from_str(&text)?;
+    let ids = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(ids)
 }

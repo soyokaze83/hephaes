@@ -227,18 +227,21 @@ async fn select_model(
 }
 
 const DEFAULT_LABEL: &str = "▸ provider/CLI default";
+const CUSTOM_LABEL: &str = "✎ enter a model id manually…";
 
 fn pick_model(ids: Vec<String>, allow_default: bool) -> Result<Option<String>> {
     let mut opts: Vec<String> = Vec::new();
     if allow_default {
         opts.push(DEFAULT_LABEL.to_string());
     }
+    let listed = !ids.is_empty();
     opts.extend(ids);
+    // Always offer manual entry: listed models may lag behind new releases
+    // (curated fallbacks especially), and this guarantees any id is reachable.
+    opts.push(CUSTOM_LABEL.to_string());
 
-    if opts.is_empty() {
-        let m = Text::new("Model id").prompt()?;
-        let m = m.trim().to_string();
-        return Ok(if m.is_empty() { None } else { Some(m) });
+    if !listed && !allow_default {
+        return prompt_custom_model();
     }
 
     let choice = Select::new("Model", opts)
@@ -247,9 +250,19 @@ fn pick_model(ids: Vec<String>, allow_default: bool) -> Result<Option<String>> {
         .prompt()?;
     if choice == DEFAULT_LABEL {
         Ok(None)
+    } else if choice == CUSTOM_LABEL {
+        prompt_custom_model()
     } else {
         Ok(Some(choice))
     }
+}
+
+fn prompt_custom_model() -> Result<Option<String>> {
+    let m = Text::new("Model id")
+        .with_help_message("any id your provider accepts, e.g. claude-fable-5")
+        .prompt()?;
+    let m = m.trim().to_string();
+    Ok(if m.is_empty() { None } else { Some(m) })
 }
 
 /// Theme all inquire prompts for a consistent, clean look.
